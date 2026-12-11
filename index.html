@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>Crash Dummy Mega Descent</title>
+  <style>
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #0b1630; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+    #unity-canvas { position: fixed; left: 0; top: 0; width: 100%; height: 100%; display: block; background: #0b1630; outline: none; }
+    #cd-loading { position: fixed; left: 0; top: 0; width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; background: linear-gradient(#1c5fd0, #0b1630); font-family: Arial Black, Arial, sans-serif; color: #fff; }
+    #cd-title { font-size: min(9vw, 64px); letter-spacing: 2px; text-shadow: 0 5px 0 #0b1630; }
+    #cd-sub { font-size: min(4.5vw, 30px); color: #ffc62e; margin-top: 4px; text-shadow: 0 3px 0 #0b1630; }
+    #cd-bar { width: min(70vw, 420px); height: 18px; margin-top: 28px; border-radius: 10px; background: rgba(5, 10, 30, 0.65); overflow: hidden; }
+    #cd-fill { width: 0%; height: 100%; border-radius: 10px; background: linear-gradient(#ffd84a, #ff9d14); transition: width 0.15s linear; }
+  </style>
+  <script src="https://sdk.crazygames.com/crazygames-sdk-v3.js"></script>
+</head>
+<body>
+  <canvas id="unity-canvas" tabindex="-1"></canvas>
+  <div id="cd-loading"><div id="cd-title">CRASH DUMMY</div><div id="cd-sub">MEGA DESCENT</div><div id="cd-bar"><div id="cd-fill"></div></div></div>
+  <script>
+    (async function () {
+      var canvas = document.getElementById("unity-canvas");
+      var loading = document.getElementById("cd-loading");
+      var fill = document.getElementById("cd-fill");
+      window.cdSdk = null; window.cdUnity = null;
+      // Unity 6000.7.0f1 usa la «sospensione» di WebAssembly (JSPI) dove il browser ce l'ha, ma il tocco sullo schermo entra nel
+      // motore senza passare da lì: a ogni dito giù/su parte «SuspendError» con l'avviso d'errore di Unity. Tolta prima che il
+      // motore parta, Unity prende la sua strada di riserva (quella dei browser che non ce l'hanno): con WebGL 2 non serve altro.
+      try { delete WebAssembly.promising; delete WebAssembly.Suspending; if (WebAssembly.promising) WebAssembly.promising = undefined; } catch (e) { }
+      var cg =(window.CrazyGames && window.CrazyGames.SDK) ? window.CrazyGames.SDK : null;
+      // fuori dal portale (e da localhost) l'SDK si dichiara «disabled»: lì il gioco fa da solo (niente video, salvataggi nel browser)
+      if (cg) { try { await cg.init(); window.cdSdk = (cg.environment === "disabled") ? null : cg; } catch (e) { window.cdSdk = null; } }
+      try { if (window.cdSdk) window.cdSdk.game.loadingStart(); } catch (e) { }
+
+      var buildUrl = "Build";
+      var config = {
+        arguments: [],
+        dataUrl: buildUrl + "/WebGL_Preview.data.unityweb",
+        frameworkUrl: buildUrl + "/WebGL_Preview.framework.js.unityweb",
+        codeUrl: buildUrl + "/WebGL_Preview.wasm.unityweb",
+        streamingAssetsUrl: "StreamingAssets",
+        companyName: "CrashDummy",
+        productName: "Crash Dummy Mega Descent",
+        productVersion: "0.1.0"
+      };
+      // telefoni: schermi molto densi costano tanti pixel, oltre 2x non si vede la differenza
+      config.devicePixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+      config.autoSyncPersistentDataPath = true;
+
+      var script = document.createElement("script");
+      script.src = buildUrl + "/WebGL_Preview.loader.js";
+      script.onload = function () {
+        createUnityInstance(canvas, config, function (p) { fill.style.width = Math.round(100 * p) + "%"; })
+          .then(function (instance) { window.cdUnity = instance; loading.style.display = "none"; canvas.focus(); })
+          .catch(function (message) { console.error(message); });
+      };
+      document.body.appendChild(script);
+
+      document.addEventListener("visibilitychange", function () {
+        try { if (window.cdUnity) window.cdUnity.SendMessage("Game", "CgVisible", document.hidden ? "0" : "1"); } catch (e) { }
+      });
+      window.addEventListener("pointerdown", function () { canvas.focus(); });
+      window.addEventListener("keydown", function (e) { if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].indexOf(e.code) >= 0) e.preventDefault(); });
+    })();
+  </script>
+</body>
+</html>
