@@ -4,20 +4,262 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>Crash Dummy Mega Descent</title>
+  <link rel="icon" href="data:,">
   <style>
     html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #0b1630; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
     #unity-canvas { position: fixed; left: 0; top: 0; width: 100%; height: 100%; display: block; background: #0b1630; outline: none; }
-    #cd-loading { position: fixed; left: 0; top: 0; width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; background: linear-gradient(#1c5fd0, #0b1630); font-family: Arial Black, Arial, sans-serif; color: #fff; }
+    #cd-loading { position: fixed; left: 0; top: 0; width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; background: linear-gradient(#1c5fd0, #0b1630); font-family: Arial Black, Arial, sans-serif; color: #fff; transition: opacity 0.25s linear; }
     #cd-title { font-size: min(9vw, 64px); letter-spacing: 2px; text-shadow: 0 5px 0 #0b1630; }
     #cd-sub { font-size: min(4.5vw, 30px); color: #ffc62e; margin-top: 4px; text-shadow: 0 3px 0 #0b1630; }
-    #cd-bar { width: min(70vw, 420px); height: 18px; margin-top: 28px; border-radius: 10px; background: rgba(5, 10, 30, 0.65); overflow: hidden; }
-    #cd-fill { width: 0%; height: 100%; border-radius: 10px; background: linear-gradient(#ffd84a, #ff9d14); transition: width 0.15s linear; }
+    #cd-bar { width: min(70vw, 420px); height: 18px; margin-top: 28px; border-radius: 10px; background: rgba(5, 10, 30, 0.65); overflow: hidden; border: 3px solid #071026; }
+    #cd-fill { width: 100%; height: 100%; border-radius: 8px; background: linear-gradient(#ffd84a, #ff9d14); transform-origin: 0 50%; transform: scaleX(0); transition: transform 0.15s linear; }
+    #cd-tip { margin-top: 18px; font-size: min(3.6vw, 18px); color: #c8dcff; font-family: Arial, sans-serif; font-weight: bold; }
   </style>
+  <script>
+    // telefono o tablet (anche l'iPad che si presenta come Mac): grafica e comandi da telefono
+    window.cdIsMobile = /iPhone|iPad|iPod|Android|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/i.test(navigator.userAgent));
+    // al massimo 2 pixel per punto (metodo dei 60 fps): su un telefono da 3 sono meno della metà dei punti da colorare.
+    // Il resto lo decide la grafica automatica dentro il gioco, solo sulla scena 3D: scritte e bottoni restano nitidi.
+    window.cdPixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+    // audio su iPhone: Safari tiene muto ogni AudioContext finché un tocco non lo «sblocca». Unity lo fa già da sé; qui
+    // una rete di sicurezza: ogni contesto creato (da Unity) viene ripreso al primo dito su/clic/tasto, con un suono muto.
+    (function () {
+      var AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+      var list = [];
+      var Wrapped = function (opts) { var c = opts ? new AC(opts) : new AC(); list.push(c); return c; };
+      Wrapped.prototype = AC.prototype;
+      try { window.AudioContext = Wrapped; if (window.webkitAudioContext) window.webkitAudioContext = Wrapped; } catch (e) { return; }
+      var unlock = function () {
+        for (var i = 0; i < list.length; i++) {
+          var c = list[i];
+          if (c.state === "running") continue;
+          try { c.resume(); } catch (e) { }
+          try { var b = c.createBuffer(1, 1, 22050), s = c.createBufferSource(); s.buffer = b; s.connect(c.destination); s.start(0); } catch (e) { }
+        }
+      };
+      ["touchend", "pointerup", "mouseup", "click", "keydown"].forEach(function (ev) { window.addEventListener(ev, unlock, true); });
+    })();
+  </script>
+  <script>
+// Sonda dei 60 fps (metodo della skill «fluidita-60fps» di Simone, nato su Downfall e My Moons).
+// Solo nell'ANTEPRIMA (GitHub Pages o server di casa): la build per CrazyGames non contiene questo file.
+// Senza ?fps=1 nell'indirizzo mostra solo il bottone «Misura fps» (riapre la pagina con la sonda) e non tocca niente.
+// Con ?fps=1:
+//  · ogni fotogramma è misurato dove il browser lo consegna: il tempo vero fra due fotogrammi e il LAVORO del gioco
+//    (la somma di tutte le chiamate di quel fotogramma, divisa per i fotogrammi, mai per le chiamate);
+//  · si CONTA quello che si disegna: chiamate di disegno, triangoli, cambi di destinazione, passaggi a schermo intero;
+//  · il BLOCCO A 30: fotogrammi ogni 33 ms, regolari, con meno di 8 ms di lavoro = è il telefono, non il gioco;
+//  · il TEST: 15 s a risoluzione piena e 15 a metà, nella stessa scena → «gpu», «cpu», «lock» o «max»;
+//  · ogni 10 s una riga al PC che serve la pagina (Tools/serve_webgl_fps.py), solo se la pagina viene da casa.
+(function () {
+  "use strict";
+  var q = null;
+  try { q = new URLSearchParams(location.search); } catch (e) { return; }
+  var on = q.get("fps") === "1";
+  var local = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(location.hostname);
+
+  function onReady(fn) { if (document.readyState !== "loading") fn(); else document.addEventListener("DOMContentLoaded", fn); }
+  function css(el, s) { el.setAttribute("style", s); return el; }
+  var BTN = "font:bold 13px Arial,sans-serif;color:#fff;background:#1f6fe0;border:3px solid #071026;border-radius:12px;padding:7px 12px;text-decoration:none;box-shadow:0 4px 0 #0b2f6b;";
+
+  if (!on) {
+    // il bottone «Misura fps»: sulla schermata di caricamento e nei primi 8 s di gioco, a metà del bordo sinistro
+    onReady(function () {
+      var a = document.createElement("a");
+      a.textContent = "Misura fps";
+      a.href = location.pathname + "?fps=1";
+      css(a, "position:fixed;left:10px;top:46%;z-index:20;" + BTN);
+      document.body.appendChild(a);
+      var iv = setInterval(function () {
+        var l = document.getElementById("cd-loading");
+        if (!l || l.style.display === "none") {
+          clearInterval(iv);
+          setTimeout(function () { a.style.transition = "opacity .4s"; a.style.opacity = "0"; setTimeout(function () { if (a.parentNode) a.parentNode.removeChild(a); }, 450); }, 8000);
+        }
+      }, 500);
+    });
+    return;
+  }
+
+  // ------------------------------------------------------------------ numeri
+  var LOCK = { lo: 31.5, hi: 35.5, nearLo: 29.5, nearHi: 37.5, share: 0.8, work: 8, frames: 30 };
+  var TEST = { secs: 15, settle: 0.5, top: 57, faster: 1.2, least: 5 };
+  var EVERY = 10, WARM = 60;
+  function r1(x) { return Math.round(x * 10) / 10; }
+  function locked30(sorted, workMs) {
+    var n = sorted.length;
+    if (n < LOCK.frames || workMs >= LOCK.work) return false;
+    var mid = sorted[n >> 1];
+    if (mid < LOCK.lo || mid > LOCK.hi) return false;
+    var near = 0;
+    for (var i = 0; i < n; i++) if (sorted[i] >= LOCK.nearLo && sorted[i] <= LOCK.nearHi) near++;
+    return near / n >= LOCK.share;
+  }
+  function stats(iv, work) {
+    var n = Math.min(iv.length, work.length);
+    if (!n) return { frames: 0, fps: 0, low1: 0, workMs: 0, workP95: 0, frameMs: 0, lock30: false };
+    var si = 0, sw = 0, i;
+    for (i = 0; i < n; i++) { si += iv[i]; sw += work[i]; }
+    var a = iv.slice(0, n).sort(function (x, y) { return x - y; }), w = work.slice(0, n).sort(function (x, y) { return x - y; });
+    var k = Math.max(1, Math.round(n / 100)), worst = 0;
+    for (i = n - k; i < n; i++) worst += a[i];
+    var workMs = sw / n;
+    return { frames: n, fps: 1000 * n / si, low1: 1000 / (worst / k), workMs: workMs, workP95: w[Math.min(n - 1, Math.floor(n * 0.95))], frameMs: a[n >> 1], lock30: locked30(a, workMs) };
+  }
+  function verdict(full, half) {
+    if (full.fps >= TEST.top) return "max";
+    if (half.fps >= full.fps * TEST.faster && half.fps - full.fps >= TEST.least) return "gpu";
+    if (full.lock30 && half.lock30) return "lock";
+    return "cpu";
+  }
+  function verdictText(why, full, half) {
+    var a = Math.round(full.fps), b = Math.round(half.fps);
+    if (why === "max") return "TEST: già " + a + " fps a risoluzione piena: qui non c'è niente da guadagnare";
+    if (why === "gpu") return "TEST: da " + a + " a " + b + " fps a metà risoluzione → frena la SCHEDA GRAFICA (troppi pixel, passaggi a schermo intero)";
+    if (why === "lock") return "TEST: " + a + " e " + b + " fps, un fotogramma ogni 33 ms con poco lavoro → è il TELEFONO che blocca a 30 (risparmio energetico, o pagina dentro un'altra): prova da rifare";
+    return "TEST: da " + a + " a " + b + " fps, quasi uguale → frena il PROCESSORE (lavoro " + r1(full.workMs) + " ms a fotogramma)";
+  }
+  function send(line) {
+    if (!local) return;   // su GitHub Pages nessuno ascolta: niente richieste a vuoto
+    try { navigator.sendBeacon("/fps", JSON.stringify(line)); } catch (e) { }
+  }
+
+  // ------------------------------------------------------------------ i fotogrammi (prima che parta il motore)
+  var raf = window.requestAnimationFrame.bind(window);
+  var lastTs = 0, frameTs = 0, cur = 0;
+  var iv = [], work = [], tiv = [], twork = [], phase = "", skipTo = 0;
+  var liveN = 0, liveIv = 0, liveWork = 0, live = { fps: 0, workMs: 0 }, last = null;
+  var open = { draws: 0, tris: 0, targets: 0, screen: 0, clears: 0 }, drawn = { draws: 0, tris: 0, targets: 0, screen: 0, clears: 0 };
+  var errors = 0;
+
+  function closeFrame(len, w) {
+    var o = open, d = drawn;
+    var mine = { draws: o.draws, tris: o.tris, targets: o.targets, screen: o.screen, clears: o.clears };
+    o.draws = 0; o.tris = 0; o.targets = 0; o.screen = 0; o.clears = 0;
+    if (len < 0 || len > 1000 || document.hidden) return;
+    d.draws += mine.draws; d.tris += mine.tris; d.targets += mine.targets; d.screen += mine.screen; d.clears += mine.clears;
+    iv.push(len); work.push(w);
+    if (phase && performance.now() >= skipTo) { tiv.push(len); twork.push(w); }
+    liveN++; liveIv += len; liveWork += w;
+    if (liveIv >= 1000) { live.fps = 1000 * liveN / liveIv; live.workMs = liveWork / liveN; liveN = 0; liveIv = 0; liveWork = 0; }
+  }
+  window.requestAnimationFrame = function (cb) {
+    return raf(function (ts) {
+      if (ts !== lastTs) { closeFrame(frameTs ? ts - frameTs : -1, cur); frameTs = ts; cur = 0; lastTs = ts; }
+      var a = performance.now();
+      try { cb(ts); } finally { cur += performance.now() - a; }
+    });
+  };
+
+  // ------------------------------------------------------------------ i conti: si conta, non si crede
+  function wrapGl(proto) {
+    if (!proto || proto.__cdWrapped) return;
+    proto.__cdWrapped = true;
+    var TRI = 4, STRIP = 5, FAN = 6;
+    function tris(mode, count, inst) { inst = inst || 1; if (mode === TRI) return (count / 3) * inst; if (mode === STRIP || mode === FAN) return Math.max(0, count - 2) * inst; return 0; }
+    var bound = null;
+    var de = proto.drawElements, da = proto.drawArrays, dei = proto.drawElementsInstanced, dai = proto.drawArraysInstanced, dre = proto.drawRangeElements;
+    var bf = proto.bindFramebuffer, cl = proto.clear;
+    if (de) proto.drawElements = function (m, c, t, o) { open.draws++; open.tris += tris(m, c); if (bound === null) open.screen++; return de.apply(this, arguments); };
+    if (da) proto.drawArrays = function (m, f, c) { open.draws++; open.tris += tris(m, c); if (bound === null) open.screen++; return da.apply(this, arguments); };
+    if (dei) proto.drawElementsInstanced = function (m, c, t, o, n) { open.draws++; open.tris += tris(m, c, n); if (bound === null) open.screen++; return dei.apply(this, arguments); };
+    if (dai) proto.drawArraysInstanced = function (m, f, c, n) { open.draws++; open.tris += tris(m, c, n); if (bound === null) open.screen++; return dai.apply(this, arguments); };
+    if (dre) proto.drawRangeElements = function (m, s, e, c) { open.draws++; open.tris += tris(m, c); if (bound === null) open.screen++; return dre.apply(this, arguments); };
+    if (bf) proto.bindFramebuffer = function (target, fb) {
+      // 0x8D40 FRAMEBUFFER, 0x8CA9 DRAW_FRAMEBUFFER: solo la destinazione dei disegni conta
+      if (target === 0x8D40 || target === 0x8CA9) { var to = fb || null; if (to !== bound) { bound = to; open.targets++; } }
+      return bf.apply(this, arguments);
+    };
+    if (cl) proto.clear = function () { open.clears++; return cl.apply(this, arguments); };
+  }
+  try { if (window.WebGL2RenderingContext) wrapGl(WebGL2RenderingContext.prototype); } catch (e) { }
+  try { if (window.WebGLRenderingContext) wrapGl(WebGLRenderingContext.prototype); } catch (e) { }
+
+  window.addEventListener("error", function (e) { if (errors++ < 20) send({ scene: "error", t: Math.round(performance.now() / 1000), msg: String(e.message).slice(0, 300) }); });
+
+  function where() { return window.cdProbeInfo || {}; }
+  function canvasInfo() {
+    var c = document.getElementById("unity-canvas");
+    return c ? { w: c.width, h: c.height, cw: c.clientWidth, ch: c.clientHeight } : { w: 0, h: 0, cw: 0, ch: 0 };
+  }
+  function powerPref() {
+    try { var c = document.getElementById("unity-canvas"); var gl = c && (c.getContext("webgl2") || c.getContext("webgl")); var a = gl && gl.getContextAttributes(); return a ? a.powerPreference : "?"; } catch (e) { return "?"; }
+  }
+
+  send({ scene: "page", ua: navigator.userAgent, dpr: window.devicePixelRatio, cap: window.cdPixelRatio, mobile: !!window.cdIsMobile, framed: window.top !== window.self });
+
+  function line() {
+    var s = stats(iv, work), d = drawn, n = Math.max(1, s.frames);
+    var per = { draws: d.draws / n, tris: d.tris / n, targets: d.targets / n, screen: d.screen / n, clears: d.clears / n };
+    iv = []; work = []; d.draws = 0; d.tris = 0; d.targets = 0; d.screen = 0; d.clears = 0;
+    if (s.frames < 5) return;
+    last = { s: s, per: per };
+    var w = where(), c = canvasInfo(), t = performance.now() / 1000;
+    var out = {
+      scene: "sample", t: Math.round(t), warm: t >= WARM, where: w.scene || "?", fps: r1(s.fps), low1_fps: r1(s.low1), work_ms_per_frame: r1(s.workMs),
+      work_p95_ms: r1(s.workP95), frame_ms: r1(s.frameMs), frames: s.frames, lock30: s.lock30, draws_per_frame: r1(per.draws), tris_per_frame: Math.round(per.tris),
+      targets_per_frame: r1(per.targets), screen_draws_per_frame: r1(per.screen), clears_per_frame: r1(per.clears),
+      canvas: c.w + "x" + c.h, px: w.px, scale: w.scale, graph: w.mode, level: w.level, bloom: w.bloom, shadows: w.shadows
+    };
+    if (phase) out.test = phase;
+    send(out);
+  }
+  setInterval(line, EVERY * 1000);
+
+  // ------------------------------------------------------------------ pannello a schermo e TEST
+  var panel = null, txt = null, testBtn = null, testStart = 0, fullStats = null, verdictMsg = "";
+  function toUnity(v) { try { if (window.cdUnity) window.cdUnity.SendMessage("Game", "CdProbeTest", v); } catch (e) { } }
+  function testFrom(p) { phase = p; tiv = []; twork = []; skipTo = performance.now() + TEST.settle * 1000; }
+  function testCut() { var s = stats(tiv, twork); phase = ""; tiv = []; twork = []; return s; }
+  function runTest() {
+    if (phase) return;
+    verdictMsg = ""; fullStats = null;
+    toUnity("full"); testFrom("full"); testStart = performance.now();
+    setTimeout(function () {
+      fullStats = testCut(); toUnity("half"); testFrom("half"); testStart = performance.now();
+      setTimeout(function () {
+        var half = testCut(); toUnity("end");
+        var why = verdict(fullStats, half), w = where();
+        verdictMsg = verdictText(why, fullStats, half);
+        send({ scene: "test", t: Math.round(performance.now() / 1000), where: w.scene || "?", verdict: why, full: { fps: r1(fullStats.fps), low1_fps: r1(fullStats.low1), work_ms_per_frame: r1(fullStats.workMs), lock30: fullStats.lock30 }, half: { fps: r1(half.fps), low1_fps: r1(half.low1), work_ms_per_frame: r1(half.workMs), lock30: half.lock30 }, graph: w.mode, level: w.level });
+      }, TEST.secs * 1000);
+    }, TEST.secs * 1000);
+  }
+  // per le prove automatiche dal PC (Tools/web/misura.mjs): numeri dal vivo, ultimi 10 s, TEST e verdetto
+  window.cdProbe = { live: function () { return live; }, last: function () { return last; }, test: runTest, verdict: function () { return verdictMsg; }, phase: function () { return phase; } };
+  function k(n) { return n >= 10000 ? Math.round(n / 1000) + " mila" : String(Math.round(n)); }
+  function paint() {
+    if (!txt) return;
+    var w = where(), c = canvasInfo(), l = last;
+    var s = "<b>" + Math.round(live.fps) + " fps</b> · lavoro " + r1(live.workMs) + " ms";
+    s += "<br>" + c.w + "×" + c.h + " · 3D ×" + (w.scale !== undefined ? r1(w.scale * 100) / 100 : "?") + " · grafica " + (w.mode || "?") + " " + (w.level !== undefined ? w.level : "");
+    if (l) s += "<br>10 s: 1% peggiore " + Math.round(l.s.low1) + " fps · " + r1(l.per.draws) + " disegni · " + k(l.per.tris) + " triangoli · " + r1(l.per.targets) + " cambi · " + r1(l.per.screen) + " a schermo";
+    if (l && l.s.lock30) s += "<br><i>30 fps fissi con poco lavoro: sembra il blocco del telefono (risparmio energetico, o pagina dentro un'altra). Fai il TEST per esserne sicuri</i>";
+    if (phase) s += "<br><i>TEST: misuro a " + (phase === "full" ? "risoluzione piena" : "metà risoluzione") + "… " + Math.max(0, Math.ceil(TEST.secs - (performance.now() - testStart) / 1000)) + " s (resta nella stessa scena)</i>";
+    if (verdictMsg) s += "<br><b>" + verdictMsg + "</b>";
+    if (w.scene) s += "<br>scena: " + w.scene + (w.gpu ? " · " + w.gpu : "") + " · " + powerPref();
+    txt.innerHTML = s;
+  }
+  onReady(function () {
+    panel = css(document.createElement("div"), "position:fixed;left:6px;top:calc(6px + env(safe-area-inset-top));z-index:30;max-width:min(94vw,520px);font:11px/1.35 Arial,sans-serif;color:#fff;background:rgba(7,16,38,0.78);border:2px solid #071026;border-radius:10px;padding:6px 8px;pointer-events:none;");
+    txt = document.createElement("div"); panel.appendChild(txt);
+    var row = css(document.createElement("div"), "margin-top:6px;display:flex;gap:6px;pointer-events:auto;");
+    testBtn = css(document.createElement("button"), BTN + "font-size:12px;padding:4px 10px;");
+    testBtn.textContent = "TEST (30 s)"; testBtn.onclick = runTest;
+    var exit = css(document.createElement("a"), BTN + "font-size:12px;padding:4px 10px;background:#475569;box-shadow:0 4px 0 #1e293b;");
+    exit.textContent = "Chiudi sonda"; exit.href = location.pathname;
+    row.appendChild(testBtn); row.appendChild(exit); panel.appendChild(row);
+    document.body.appendChild(panel);
+    setInterval(paint, 1000);
+  });
+})();
+
+</script>
   <script src="https://sdk.crazygames.com/crazygames-sdk-v3.js"></script>
 </head>
 <body>
   <canvas id="unity-canvas" tabindex="-1"></canvas>
-  <div id="cd-loading"><div id="cd-title">CRASH DUMMY</div><div id="cd-sub">MEGA DESCENT</div><div id="cd-bar"><div id="cd-fill"></div></div></div>
+  <div id="cd-loading"><div id="cd-title">CRASH DUMMY</div><div id="cd-sub">MEGA DESCENT</div><div id="cd-bar"><div id="cd-fill"></div></div><div id="cd-tip">Preparo il laboratorio…</div></div>
   <script>
     (async function () {
       var canvas = document.getElementById("unity-canvas");
@@ -28,10 +270,19 @@
       // motore senza passare da lì: a ogni dito giù/su parte «SuspendError» con l'avviso d'errore di Unity. Tolta prima che il
       // motore parta, Unity prende la sua strada di riserva (quella dei browser che non ce l'hanno): con WebGL 2 non serve altro.
       try { delete WebAssembly.promising; delete WebAssembly.Suspending; if (WebAssembly.promising) WebAssembly.promising = undefined; } catch (e) { }
-      var cg =(window.CrazyGames && window.CrazyGames.SDK) ? window.CrazyGames.SDK : null;
+      var cg = (window.CrazyGames && window.CrazyGames.SDK) ? window.CrazyGames.SDK : null;
       // fuori dal portale (e da localhost) l'SDK si dichiara «disabled»: lì il gioco fa da solo (niente video, salvataggi nel browser)
       if (cg) { try { await cg.init(); window.cdSdk = (cg.environment === "disabled") ? null : cg; } catch (e) { window.cdSdk = null; } }
       try { if (window.cdSdk) window.cdSdk.game.loadingStart(); } catch (e) { }
+
+      // la schermata di caricamento resta finché il gioco non ha preparato effetti e programmi grafici (niente scatti al primo urto)
+      var shown = true;
+      window.cdReady = function () {
+        if (!shown) return; shown = false;
+        loading.style.opacity = "0";
+        setTimeout(function () { loading.style.display = "none"; }, 260);
+        try { canvas.focus(); } catch (e) { }
+      };
 
       var buildUrl = "Build";
       var config = {
@@ -44,24 +295,29 @@
         productName: "Crash Dummy Mega Descent",
         productVersion: "0.1.0"
       };
-      // telefoni: schermi molto densi costano tanti pixel, oltre 2x non si vede la differenza
-      config.devicePixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+      config.devicePixelRatio = window.cdPixelRatio;
       config.autoSyncPersistentDataPath = true;
 
       var script = document.createElement("script");
       script.src = buildUrl + "/WebGL_Preview.loader.js";
       script.onload = function () {
-        createUnityInstance(canvas, config, function (p) { fill.style.width = Math.round(100 * p) + "%"; })
-          .then(function (instance) { window.cdUnity = instance; loading.style.display = "none"; canvas.focus(); })
+        createUnityInstance(canvas, config, function (p) { fill.style.transform = "scaleX(" + (0.9 * p).toFixed(3) + ")"; })
+          .then(function (instance) {
+            window.cdUnity = instance;
+            fill.style.transform = "scaleX(0.95)";
+            // rete di sicurezza: se il gioco non dice «pronto» entro 15 s, la schermata va via lo stesso
+            setTimeout(function () { window.cdReady(); }, 15000);
+          })
           .catch(function (message) { console.error(message); });
       };
       document.body.appendChild(script);
 
-      document.addEventListener("visibilitychange", function () {
-        try { if (window.cdUnity) window.cdUnity.SendMessage("Game", "CgVisible", document.hidden ? "0" : "1"); } catch (e) { }
-      });
-      window.addEventListener("pointerdown", function () { canvas.focus(); });
-      window.addEventListener("keydown", function (e) { if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].indexOf(e.code) >= 0) e.preventDefault(); });
+      var vis = function (hidden) { try { if (window.cdUnity) window.cdUnity.SendMessage("Game", "CgVisible", hidden ? "0" : "1"); } catch (e) { } };
+      document.addEventListener("visibilitychange", function () { vis(document.hidden); });
+      window.addEventListener("pagehide", function () { vis(true); });
+      window.addEventListener("pageshow", function () { vis(document.hidden); });
+      window.addEventListener("pointerdown", function () { try { canvas.focus(); } catch (e) { } });
+      window.addEventListener("keydown", function (e) { if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Tab"].indexOf(e.code) >= 0) e.preventDefault(); });
     })();
   </script>
 </body>
